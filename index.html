@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="PRF check">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Passkey PRF check</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 40rem; margin: 0 auto; padding: 1rem; }
+  button { font: inherit; padding: .7rem 1rem; margin: .3rem 0; width: 100%; }
+  pre { white-space: pre-wrap; word-break: break-word; background: #f3f3f3; padding: .75rem; border-radius: 6px; }
+  @media (prefers-color-scheme: dark) { body { background: #111; color: #eee; } pre { background: #222; } }
+</style>
+</head>
+<body>
+<h1>Passkey PRF check</h1>
+<p>A throwaway test: can this browser's passkey unlock encrypted data? There is no server; nothing leaves this page.</p>
+<ol>
+  <li><b>Create test passkey</b>: once, on your first device (your iPhone is best).</li>
+  <li><b>Sign in and unlock</b>: on every device and browser. A synced passkey should show the <i>same</i> unlock code everywhere. The code is a short fingerprint, not the secret.</li>
+  <li>On iPhone also: Share, then <b>Add to Home Screen</b>, open it from there and run step 2 again.</li>
+  <li><b>Copy report</b> and paste it back.</li>
+</ol>
+<button id="create" type="button">1. Create test passkey</button>
+<button id="get" type="button">2. Sign in and unlock</button>
+<button id="copy" type="button">Copy report</button>
+<pre id="out"></pre>
+<script>
+const out = document.getElementById("out");
+const lines = [];
+const log = (s) => { lines.push(s); out.textContent = lines.join("\n"); };
+const rand = (n) => crypto.getRandomValues(new Uint8Array(n));
+const hex = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+const shortId = (b) => hex(b).slice(0, 8);
+let saltBytes;
+async function salt() {
+  saltBytes ??= new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("prf-check/v1")));
+  return saltBytes;
+}
+async function fingerprint(buf) {
+  return hex(await crypto.subtle.digest("SHA-256", buf)).slice(0, 16).toUpperCase().match(/.{4}/g).join("-");
+}
+async function prfLine(ext, creating) {
+  const prf = ext && ext.prf;
+  if (!prf) return "unlock: NO (this browser or passkey returned no PRF)";
+  const first = prf.results && prf.results.first;
+  const head = creating ? "prf enabled=" + prf.enabled + ", " : "";
+  if (first) return head + "unlock: YES, code " + await fingerprint(first);
+  return head + (creating ? "no code at creation (normal on some devices; run step 2)" : "unlock: NO (passkey has no PRF)");
+}
+async function env() {
+  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  log("time: " + new Date().toISOString());
+  log("browser: " + navigator.userAgent);
+  log("Home Screen app: " + standalone);
+  if (!window.PublicKeyCredential) { log("passkeys: NOT available in this browser"); return; }
+  try { log("built-in passkey available: " + await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()); }
+  catch (e) { log("built-in passkey available: error " + e.name); }
+  if (PublicKeyCredential.getClientCapabilities) {
+    try { log("capabilities: " + JSON.stringify(await PublicKeyCredential.getClientCapabilities())); }
+    catch (e) { log("capabilities: error " + e.name); }
+  } else log("capabilities: not reported by this browser");
+}
+document.getElementById("create").onclick = async () => {
+  log("\n== create ==");
+  try {
+    const cred = await navigator.credentials.create({ publicKey: {
+      rp: { name: "PRF check" },
+      user: { id: rand(16), name: "PRF check " + new Date().toISOString().slice(0, 16), displayName: "PRF check (test)" },
+      challenge: rand(32),
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+      authenticatorSelection: { residentKey: "required", userVerification: "required" },
+      extensions: { prf: { eval: { first: await salt() } } },
+    } });
+    log("created: yes, kind=" + cred.authenticatorAttachment + ", id " + shortId(cred.rawId));
+    log(await prfLine(cred.getClientExtensionResults(), true));
+  } catch (e) { log("create failed: " + e.name + ": " + e.message); }
+};
+document.getElementById("get").onclick = async () => {
+  log("\n== sign in and unlock ==");
+  try {
+    const cred = await navigator.credentials.get({ publicKey: {
+      challenge: rand(32),
+      userVerification: "required",
+      extensions: { prf: { eval: { first: await salt() } } },
+    } });
+    log("signed in: yes, kind=" + cred.authenticatorAttachment + ", id " + shortId(cred.rawId));
+    log(await prfLine(cred.getClientExtensionResults(), false));
+  } catch (e) { log("sign in failed: " + e.name + ": " + e.message); }
+};
+document.getElementById("copy").onclick = async () => {
+  try { await navigator.clipboard.writeText(out.textContent); log("\n(copied)"); }
+  catch {
+    const r = document.createRange(); r.selectNodeContents(out);
+    getSelection().removeAllRanges(); getSelection().addRange(r);
+    log("\n(select the text above and copy it)");
+  }
+};
+env();
+</script>
+</body>
+</html>

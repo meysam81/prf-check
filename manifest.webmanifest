@@ -1,0 +1,9 @@
+{
+  "name": "PRF check",
+  "short_name": "PRF check",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#111111",
+  "theme_color": "#111111"
+}
