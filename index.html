@@ -51,11 +51,26 @@ async function prfLine(ext, creating) {
   if (first) return head + "unlock: YES, code " + await fingerprint(first);
   return head + (creating ? "no code at creation (normal on some devices; run step 2)" : "unlock: NO (passkey has no PRF)");
 }
+// The same seed must give key DECA-7528-BB48-42DB everywhere (checked against Go's crypto/ed25519).
+async function ed25519Line() {
+  try {
+    const seed = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("prf-check/ed25519")));
+    const pkcs8 = new Uint8Array([0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20, ...seed]);
+    const priv = await crypto.subtle.importKey("pkcs8", pkcs8, "Ed25519", true, ["sign"]);
+    const { x } = await crypto.subtle.exportKey("jwk", priv);
+    const pubRaw = Uint8Array.from(atob(x.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+    const pub = await crypto.subtle.importKey("raw", pubRaw, "Ed25519", false, ["verify"]);
+    const msg = new TextEncoder().encode("prf-check");
+    const ok = await crypto.subtle.verify("Ed25519", pub, await crypto.subtle.sign("Ed25519", priv, msg), msg);
+    return "recovery-code signing (Ed25519): " + (ok ? "YES, key " + await fingerprint(pubRaw) + " (expected DECA-7528-BB48-42DB)" : "NO (signature did not verify)");
+  } catch (e) { return "recovery-code signing (Ed25519): NO (" + e.name + ")"; }
+}
 async function env() {
   const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
   log("time: " + new Date().toISOString());
   log("browser: " + navigator.userAgent);
   log("Home Screen app: " + standalone);
+  log(await ed25519Line());
   if (!window.PublicKeyCredential) { log("passkeys: NOT available in this browser"); return; }
   try { log("built-in passkey available: " + await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()); }
   catch (e) { log("built-in passkey available: error " + e.name); }
